@@ -459,6 +459,110 @@ async function searchCili(q: string, limit: number): Promise<{ items: Item[]; to
   return { items, total: scored.length };
 }
 
+// ---------- 首页实时数据：真实热搜词 + 最新入库 ----------
+interface HomeHot { word: string; rank: number; source: string }
+interface HomeLatest { title: string; url: string; disk: string; category: string; source: string }
+interface HomeTrend { title: string; url: string | null; disk: string; date: string; hotWord: string; revealable: boolean; reveal?: Item["reveal"] }
+let homeCache: { data: unknown; exp: number } | null = null;
+
+async function loadHome(): Promise<{
+  hotWords: HomeHot[];
+  trending: HomeTrend[];
+  latest: HomeLatest[];
+  hot_updated_at: string;
+  fetched_at: string;
+  sources: { mipan: string; esoua: string; quanpan: string };
+}> {
+  const status = { mipan: "ok", esoua: "ok", quanpan: "ok" };
+  const [mp, es, qp] = await Promise.allSettled([
+    fetchT("https://www.mipan.so/hot.json", { headers: { Accept: "application/json" } }, 10000)
+      .then(async (r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }),
+    fetchT("https://www.esoua.com/", { headers: { Accept: "text/html" } }, 12000)
+      .then(async (r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); }),
+    fetchT("https://quanpan.xyz/api/hot-realtime", { headers: BROWSER_HEADERS }, 8000)
+      .then(async (r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }),
+  ]);
+
+  const hotWords: HomeHot[] = [];
+  if (mp.status === "fulfilled") {
+    const words = Array.isArray(mp.value?.words) ? mp.value.words : [];
+    words.forEach((w: unknown, i: number) => {
+      const word = String(w || "").trim();
+      if (word) hotWords.push({ word, rank: hotWords.length + 1, source: "觅盘实时热搜" });
+    });
+  } else status.mipan = mp.reason instanceof Error ? mp.reason.message : "unavailable";
+
+  if (qp.status === "fulfilled") {
+    const list = qp.value?.data?.list || [];
+    for (const it of list) {
+      const word = String(it?.word || it?.kw || it?.title || "").trim();
+      if (word && !hotWords.some((h) => h.word === word)) {
+        hotWords.push({ word, rank: hotWords.length + 1, source: "全盘热搜榜" });
+      }
+      if (hotWords.length >= 20) break;
+    }
+  } else status.quanpan = qp.reason instanceof Error ? qp.reason.message : "unavailable";
+
+  const latest: HomeLatest[] = [];
+  if (es.status === "fulfilled") {
+    const html = String(es.value || "");
+    const cards = html.match(/<div class="list-card">[\s\S]*?<\/div>\s*<\/div>/g) || [];
+    for (const card of cards) {
+      const cat = stripTags((card.match(/<h2[^>]*>([\s\S]*?)<\/h2>/) || [])[1] || "");
+      const links = [...card.matchAll(/<li class="list-item">\s*<a title="([^"]*)" href="(\/doc\/[^"]+)"/g)];
+      for (const m of links) {
+        const title = stripTags(m[1]);
+        const disk = (title.match(/^\[([^\]]+)\]/) || [])[1] || "";
+        latest.push({
+          title: title.replace(/^\[[^\]]+\]\s*/, ""),
+          url: "https://www.esoua.com" + m[2],
+          disk,
+          category: cat,
+          source: "爱搜最新入库",
+        });
+      }
+    }
+    // 兜底：按全局 li 解析
+    if (!latest.length) {
+      for (const m of html.matchAll(/<li class="list-item">\s*<a title="([^"]*)" href="(\/doc\/[^"]+)"/g).slice(0, 20)) {
+        const title = stripTags(m[1]);
+        latest.push({ title, url: "https://www.esoua.com" + m[2], disk: (title.match(/^\[([^\]]+)\]/) || [])[1] || "", category: "", source: "爱搜最新入库" });
+      }
+    }
+  } else status.esoua = es.reason instanceof Error ? es.reason.message : "unavailable";
+
+  const hotWordsFinal = hotWords.slice(0, 20);
+  const hotUpdated = mp.status === "fulfilled" ? String(mp.value?.generated_at || "") : "";
+
+  // 按前 3 个真实热搜词实时拉取资源，展示「别人正在搜什么、搜到了什么」
+  const trending: HomeTrend[] = [];
+  for (const hw of hotWordsFinal.slice(0, 3)) {
+    try {
+      const out = await searchMipan(hw.word, 1, 6);
+      for (const it of out.items) {
+        trending.push({
+          title: it.title,
+          url: it.url,
+          disk: it.diskName,
+          date: it.date,
+          hotWord: hw.word,
+          revealable: it.revealable,
+          reveal: it.reveal,
+        });
+      }
+    } catch { /* 单个词失败不影响首页 */ }
+  }
+
+  return {
+    hotWords: hotWordsFinal,
+    trending: trending.slice(0, 18),
+    latest: latest.slice(0, 24),
+    hot_updated_at: hotUpdated,
+    fetched_at: new Date().toISOString(),
+    sources: status,
+  };
+}
+
 // ---------- 合并去重 ----------
 function normKey(it: Item): string {
   const t = it.title.toLowerCase().replace(/[\s\[\]【】()（）《》_.\-:,，、|/\\]+/g, "").slice(0, 70);
@@ -508,6 +612,14 @@ Deno.serve(async (req: Request) => {
   const limit = Math.max(1, Math.min(60, Number(url.searchParams.get("limit")) || 30));
 
   try {
+    // 首页实时热搜与最新入库（60 秒缓存，避免重复打上游）
+    if (action === "home") {
+      if (!homeCache || homeCache.exp < Date.now()) {
+        homeCache = { data: await loadHome(), exp: Date.now() + 60000 };
+      }
+      return new Response(JSON.stringify(homeCache.data), { headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" } });
+    }
+
     // 觅盘按需取真实直链
     if (action === "reveal") {
       let body: any = {};
