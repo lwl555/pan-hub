@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { aggregate, revealLink } from './api';
+import { aggregate, fetchHome, revealLink } from './api';
 import {
   SOURCES,
   SOURCE_COLORS,
   type AggregateResponse,
   type ChannelResult,
+  type HomeResponse,
+  type HomeTrend,
   type ResultItem,
   type SourceKey,
 } from './types';
 
 const ALL_SOURCES: SourceKey[] = SOURCES.map((s) => s.key);
 const HISTORY_KEY = 'pan_hub_history';
+const PINNED_KEY = 'pan_hub_pinned';
 const DISK_ORDER = ['百度网盘', '夸克网盘', '阿里云盘', '迅雷网盘', 'UC网盘', '115网盘', '123云盘', '天翼云盘', '磁力链接', '电驴链接'];
 
 type ViewMode = 'compare' | 'merged';
@@ -30,6 +33,43 @@ function pushHistory(q: string): string[] {
   const next = [q, ...readHistory().filter((x) => x !== q)].slice(0, 8);
   try { localStorage.setItem(HISTORY_KEY, JSON.stringify(next)); } catch { /* ignore */ }
   return next;
+}
+
+function readPinned(): string[] {
+  try {
+    const raw = localStorage.getItem(PINNED_KEY);
+    return raw ? (JSON.parse(raw) as string[]).slice(0, 12) : [];
+  } catch { return []; }
+}
+
+function formatTime(iso: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
+}
+
+function exportCsv(items: ResultItem[], q: string) {
+  const head = ['来源', '网盘', '标题', '日期', '提取码', '链接', '备注'];
+  const esc = (s: string) => '"' + String(s || '').replace(/"/g, '""') + '"';
+  const lines = [head.map(esc).join(',')];
+  for (const it of items) {
+    lines.push([
+      [it.sourceName, ...(it.alsoIn || []).map((s) => SOURCES.find((x) => x.key === s)?.name || s)].join('/'),
+      it.diskName,
+      it.title,
+      it.date,
+      it.password,
+      it.url || it.detailUrl || '',
+      it.note.slice(0, 120),
+    ].map(esc).join(','));
+  }
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `聚合检索_${q.replace(/[\\/:*?"<>|]/g, '_')}_${items.length}条.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 function StatusBadge({ source }: { source: SourceKey }) {
@@ -148,6 +188,118 @@ function ChannelPanel({ ch, query, busyId, onOpen, onCopy }: {
   );
 }
 
+function HomeView({ home, loading, error, refresh, onPickWord, onOpenTrend, onCopyTrend, busyId }: {
+  home: HomeResponse | null;
+  loading: boolean;
+  error: string | null;
+  refresh: () => void;
+  onPickWord: (word: string) => void;
+  onOpenTrend: (item: ResultItem) => void;
+  onCopyTrend: (item: ResultItem) => void;
+  busyId: string | null;
+}) {
+  const trendItems: ResultItem[] = (home?.trending || []).map((t: HomeTrend) => ({
+    source: 'mipan',
+    sourceName: '觅盘',
+    kind: 'pan',
+    title: t.title,
+    url: t.url,
+    detailUrl: null,
+    disk: '',
+    diskName: t.disk,
+    password: '',
+    date: t.date,
+    note: `热搜词：${t.hotWord}`,
+    user: '',
+    revealable: t.revealable,
+    reveal: t.reveal,
+  }));
+
+  return (
+    <div className="mt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
+        <div className="flex items-center gap-2">
+          <span className="h-2 w-2 rounded-full bg-emerald-500" />
+          <span className="text-[13px] font-semibold text-slate-900">实时动态</span>
+          <span className="text-[11px] text-slate-500">
+            {home ? `热搜更新于 ${formatTime(home.hot_updated_at)} · 页面抓取于 ${formatTime(home.fetched_at)}` : '实时拉取中'}
+          </span>
+        </div>
+        <button className="btn !py-1 !text-[11px]" onClick={refresh} disabled={loading}>{loading ? '刷新中…' : '刷新'}</button>
+      </div>
+      {error && <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700">{error}</div>}
+
+      <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[340px_1fr]">
+        {/* 真实实时热搜 */}
+        <section className="rounded-lg border border-slate-200 bg-white">
+          <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/80 px-3 py-2">
+            <span className="text-[13px] font-semibold text-slate-900">实时热搜词</span>
+            <span className="text-[11px] text-slate-500">觅盘真实检索热词 · 点击即搜</span>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {(home?.hotWords || []).map((h) => (
+              <button
+                key={h.word}
+                onClick={() => onPickWord(h.word)}
+                className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-slate-50"
+              >
+                <span className={`w-5 text-center text-[12px] font-semibold tabular-nums ${h.rank <= 3 ? 'text-brand' : 'text-slate-400'}`}>{h.rank}</span>
+                <span className="flex-1 truncate text-[13px] text-slate-800 hover:text-brand">{h.word}</span>
+                <span className="text-[11px] text-slate-400">四路搜</span>
+              </button>
+            ))}
+            {!home?.hotWords.length && <div className="px-3 py-8 text-center text-[12px] text-slate-400">{loading ? '加载中…' : '暂无热搜数据'}</div>}
+          </div>
+        </section>
+
+        {/* 热搜词实时命中的资源 */}
+        <section className="rounded-lg border border-slate-200 bg-white">
+          <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/80 px-3 py-2">
+            <span className="text-[13px] font-semibold text-slate-900">大家正在搜 · 实时命中资源</span>
+            <span className="text-[11px] text-slate-500">按前 3 个热搜词实时检索，含真实入库日期</span>
+          </div>
+          <div className="max-h-[560px] overflow-y-auto">
+            {trendItems.length ? trendItems.map((it) => (
+              <ItemRow
+                key={`trend-${it.title}-${it.date}`}
+                item={it}
+                busy={busyId === `mipan:${it.reveal?.id || it.url}`}
+                onOpen={onOpenTrend}
+                onCopy={onCopyTrend}
+              />
+            )) : <div className="px-3 py-8 text-center text-[12px] text-slate-400">{loading ? '加载中…' : '暂无实时资源'}</div>}
+          </div>
+        </section>
+      </div>
+
+      {/* 最新收录 */}
+      <section className="mt-3 rounded-lg border border-slate-200 bg-white">
+        <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/80 px-3 py-2">
+          <span className="text-[13px] font-semibold text-slate-900">最新收录资源</span>
+          <span className="text-[11px] text-slate-500">实时抓取自爱搜首页 · 点击打开原站详情页</span>
+        </div>
+        <div className="grid grid-cols-1 gap-x-4 md:grid-cols-2 xl:grid-cols-3">
+          {(home?.latest || []).map((it, idx) => (
+            <a key={`${it.url}-${idx}`} href={it.url} target="_blank" rel="noreferrer" className="flex items-start gap-2 border-b border-slate-100 px-3 py-2 hover:bg-slate-50">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[12.5px] text-slate-800 hover:text-brand" title={it.title}>{it.title}</span>
+                <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400">
+                  {it.category && <span className="chip">{it.category}</span>}
+                  {it.disk && <span>{it.disk}</span>}
+                </span>
+              </span>
+            </a>
+          ))}
+          {!home?.latest.length && <div className="px-3 py-8 text-center text-[12px] text-slate-400">{loading ? '加载中…' : '暂无数据'}</div>}
+        </div>
+      </section>
+      <p className="mt-3 text-[11px] text-slate-400">
+        以上均为上游站点真实实时数据，非预置样例；后端缓存 60 秒，点「刷新」可重新抓取。热搜词与资源内容由各站提供，本站仅做聚合展示。
+      </p>
+    </div>
+  );
+}
+
 export default function App() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialQ = searchParams.get('q') || '';
@@ -161,6 +313,10 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<ViewMode>('compare');
   const [history, setHistory] = useState<string[]>(readHistory);
+  const [pinned, setPinned] = useState<string[]>(readPinned);
+  const [home, setHome] = useState<HomeResponse | null>(null);
+  const [homeLoading, setHomeLoading] = useState(false);
+  const [homeError, setHomeError] = useState<string | null>(null);
   const [diskFilter, setDiskFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
   const [innerFilter, setInnerFilter] = useState('');
@@ -198,6 +354,31 @@ export default function App() {
     if (initialQ) void runSearch(initialQ, initialSources.length ? initialSources : ALL_SOURCES, 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const loadHome = useCallback(async () => {
+    setHomeLoading(true);
+    setHomeError(null);
+    try {
+      setHome(await fetchHome());
+    } catch (e) {
+      setHomeError(e instanceof Error ? e.message : '实时数据加载失败');
+    } finally {
+      setHomeLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!query && !initialQ) void loadHome();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query]);
+
+  const togglePin = (word: string) => {
+    setPinned((prev) => {
+      const next = prev.includes(word) ? prev.filter((x) => x !== word) : [...prev, word].slice(0, 12);
+      try { localStorage.setItem(PINNED_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
 
   const toggleSource = (key: SourceKey) => {
     setSelected((prev) => {
@@ -326,22 +507,49 @@ export default function App() {
               </label>
             );
           })}
-          {history.length > 0 && (
-            <div className="ml-auto flex flex-wrap items-center gap-1.5">
-              <span className="text-slate-400">最近</span>
-              {history.map((h) => (
-                <button key={h} onClick={() => { setInput(h); void runSearch(h, selected, 1); }} className="chip hover:border-brand/40 hover:text-brand">
-                  {h}
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            {pinned.length > 0 && (
+              <>
+                <span className="text-slate-400">常用</span>
+                {pinned.map((h) => (
+                  <span key={h} className="chip !border-brand/30 !bg-brand-light !text-brand">
+                    <button onClick={() => { setInput(h); void runSearch(h, selected, 1); }}>{h}</button>
+                    <button title="取消置顶" onClick={() => togglePin(h)} className="ml-0.5 text-brand/60 hover:text-brand">×</button>
+                  </span>
+                ))}
+              </>
+            )}
+            {history.length > 0 && (
+              <>
+                <span className="text-slate-400">最近</span>
+                {history.map((h) => (
+                  <span key={h} className="chip group">
+                    <button onClick={() => { setInput(h); void runSearch(h, selected, 1); }} className="hover:text-brand">{h}</button>
+                    <button title="置顶为常用词" onClick={() => togglePin(h)} className="ml-0.5 text-slate-400 hover:text-brand">钉</button>
+                  </span>
+                ))}
+              </>
+            )}
+          </div>
         </div>
 
         {loading && <div className="mt-4 h-0.5 w-full overflow-hidden rounded bg-slate-100"><div className="h-full w-1/3 animate-pulse bg-brand" /></div>}
         {error && <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700">{error}</div>}
 
-        {data && (
+        {!query && (
+          <HomeView
+            home={home}
+            loading={homeLoading}
+            error={homeError}
+            refresh={() => void loadHome()}
+            onPickWord={(word) => { setInput(word); void runSearch(word, selected, 1); }}
+            onOpenTrend={handleOpen}
+            onCopyTrend={handleCopy}
+            busyId={busyId}
+          />
+        )}
+
+        {data && query && (
           <>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
               <div className="flex flex-wrap items-center gap-3">
@@ -385,6 +593,12 @@ export default function App() {
                   placeholder="结果内筛选"
                   className="w-32 rounded-lg border border-slate-300 px-2.5 py-1.5 text-[12px] focus:border-brand focus:outline-none"
                 />
+                <button className="btn !py-1.5 !text-[12px]" onClick={() => exportCsv(view === 'merged' ? mergedFiltered : data.channels.flatMap((c) => c.items), data.q)}>
+                  导出 CSV
+                </button>
+                <button className="btn !py-1.5 !text-[12px]" onClick={() => { setQuery(''); setData(null); setError(null); setSearchParams({}); }}>
+                  实时动态
+                </button>
               </div>
             </div>
 
