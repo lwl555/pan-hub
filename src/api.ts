@@ -1,4 +1,4 @@
-import type { AggregateResponse, RevealParams, SourceKey } from './types';
+import type { AggregateResponse, HomeResponse, RevealParams, SourceKey } from './types';
 
 const API_BASE = 'https://wcnssyiqitugqfmcbdhe.supabase.co/functions/v1/pan-aggregate';
 
@@ -17,6 +17,13 @@ export async function aggregate(
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `请求失败 HTTP ${res.status}`);
   return data as AggregateResponse;
+}
+
+export async function fetchHome(signal?: AbortSignal): Promise<HomeResponse> {
+  const res = await fetch(`${API_BASE}?action=home`, { signal });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `首页数据请求失败 HTTP ${res.status}`);
+  return data as HomeResponse;
 }
 
 export async function revealLink(params: RevealParams): Promise<{ url: string; pwd: string }> {
