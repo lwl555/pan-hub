@@ -55,6 +55,26 @@ export interface AggregateResponse {
   error?: string;
 }
 
+export interface HomeHot { word: string; rank: number; source: string }
+export interface HomeLatest { title: string; url: string; disk: string; category: string; source: string }
+export interface HomeTrend {
+  title: string;
+  url: string | null;
+  disk: string;
+  date: string;
+  hotWord: string;
+  revealable: boolean;
+  reveal?: RevealParams;
+}
+export interface HomeResponse {
+  hotWords: HomeHot[];
+  trending: HomeTrend[];
+  latest: HomeLatest[];
+  hot_updated_at: string;
+  fetched_at: string;
+  sources: { mipan: string; esoua: string; quanpan: string };
+}
+
 export const SOURCES: { key: SourceKey; name: string; site: string; desc: string; kind: 'pan' | 'knowledge' }[] = [
   { key: 'quanpan', name: '全盘搜索', site: 'https://quanpan.xyz/', desc: '多网盘聚合索引', kind: 'pan' },
   { key: 'mipan', name: '觅盘', site: 'https://www.mipan.so/', desc: '全盘检索 · 按需取链', kind: 'pan' },
