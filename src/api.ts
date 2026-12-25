@@ -1,16 +1,18 @@
-import type { AggregateResponse, HomeResponse, RevealParams, SourceKey } from './types';
+import type { AggregateResponse, CheckResult, HomeResponse, RevealParams, SourceKey } from './types';
 
 const API_BASE = 'https://wcnssyiqitugqfmcbdhe.supabase.co/functions/v1/pan-aggregate';
 
 export async function aggregate(
   q: string,
   sources: SourceKey[],
+  pan = 'all',
   page = 1,
   signal?: AbortSignal,
 ): Promise<AggregateResponse> {
   const params = new URLSearchParams({
     q,
     sources: sources.join(','),
+    pan,
     page: String(page),
   });
   const res = await fetch(`${API_BASE}?${params.toString()}`, { signal });
@@ -35,4 +37,15 @@ export async function revealLink(params: RevealParams): Promise<{ url: string; p
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.url) throw new Error(data.error || '取链失败，请稍后重试');
   return { url: data.url as string, pwd: (data.pwd as string) || '' };
+}
+
+export async function checkLinks(urls: string[]): Promise<CheckResult[]> {
+  const res = await fetch(`${API_BASE}?action=check`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ urls }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || '检测失败');
+  return (data.results || []) as CheckResult[];
 }
