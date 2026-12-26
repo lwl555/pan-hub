@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { aggregate, checkLinks, fetchHome, revealLink } from './api';
+import GuideView from './GuideView';
 import {
   PAN_TYPES,
   SOURCES,
@@ -162,7 +163,7 @@ function ChannelPanel({ ch, query, busyId, checkMap, favKeys, onOpen, onCopy, on
         <div className="flex min-w-0 items-baseline gap-2">
           <span className="text-[13px] font-semibold text-slate-900">{ch.name}</span>
           <span className="truncate text-[11px] text-slate-500">
-            {ch.status === 'ok' ? ch.note || `${ch.count} 条 / 共 ${ch.total} 条 · ${ch.elapsed_ms}ms` : '请求失败'}
+            {ch.status === 'ok' ? `${ch.count} 条 / 共 ${ch.total} 条 · ${ch.elapsed_ms}ms${ch.note ? ' · ' + ch.note : ''}` : '请求失败'}
           </span>
         </div>
         <a href={meta.site} target="_blank" rel="noreferrer" className="shrink-0 text-[11px] text-brand hover:underline">原站</a>
@@ -189,7 +190,7 @@ function ChannelPanel({ ch, query, busyId, checkMap, favKeys, onOpen, onCopy, on
   );
 }
 
-function HomeView({ home, loading, error, refresh, onPickWord, onOpenTrend, onCopyTrend, busyId, favKeys, onFav }: {
+function HomeView({ home, loading, error, refresh, onPickWord, onOpenTrend, onCopyTrend, busyId, favKeys, onFav, onOpenGuide }: {
   home: HomeResponse | null;
   loading: boolean;
   error: string | null;
@@ -200,6 +201,7 @@ function HomeView({ home, loading, error, refresh, onPickWord, onOpenTrend, onCo
   busyId: string | null;
   favKeys: Set<string>;
   onFav: (item: ResultItem) => void;
+  onOpenGuide: () => void;
 }) {
   const trendItems: ResultItem[] = (home?.trending || []).map((t: HomeTrend) => ({
     source: 'mipan', sourceName: '觅盘', kind: 'pan',
@@ -223,10 +225,23 @@ function HomeView({ home, loading, error, refresh, onPickWord, onOpenTrend, onCo
               {home.indexStats.validRate ? ` · 有效率 ${home.indexStats.validRate}` : ''}
             </span>
           )}
+          {home?.pansuStats && (
+            <span className="chip !border-slate-200 !bg-white tabular-nums">
+              盘枢有效分享 {home.pansuStats.shares.toLocaleString()} 条 · 今日新增 {home.pansuStats.todayAdded.toLocaleString()} 条
+            </span>
+          )}
         </div>
         <button className="btn !py-1 !text-[11px]" onClick={refresh} disabled={loading}>{loading ? '刷新中…' : '刷新'}</button>
       </div>
       {error && <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700">{error}</div>}
+
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2.5">
+        <div className="min-w-0">
+          <div className="text-[12.5px] font-semibold text-slate-900">网盘拉新推荐 · 知识区</div>
+          <div className="mt-0.5 text-[11.5px] text-slate-500">2026 年 12 月核对：夸克 / 百度 / UC / 迅雷 / 115 / 123 / 阿里云盘政策、入口与合规红线</div>
+        </div>
+        <button className="btn !py-1 !text-[11px] shrink-0" onClick={onOpenGuide}>查看拉新知识 →</button>
+      </div>
 
       <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[320px_1fr]">
         <section className="rounded-lg border border-slate-200 bg-white">
@@ -239,7 +254,7 @@ function HomeView({ home, loading, error, refresh, onPickWord, onOpenTrend, onCo
               <button key={h.word} onClick={() => onPickWord(h.word)} className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-slate-50">
                 <span className={`w-5 text-center text-[12px] font-semibold tabular-nums ${h.rank <= 3 ? 'text-brand' : 'text-slate-400'}`}>{h.rank}</span>
                 <span className="flex-1 truncate text-[13px] text-slate-800 hover:text-brand">{h.word}</span>
-                <span className="text-[11px] text-slate-400">四路搜</span>
+                <span className="text-[11px] text-slate-400">并发搜</span>
               </button>
             ))}
             {!home?.hotWords.length && <div className="px-3 py-8 text-center text-[12px] text-slate-400">{loading ? '加载中…' : '暂无热搜数据'}</div>}
@@ -298,6 +313,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<ViewMode>('compare');
+  const [showGuide, setShowGuide] = useState(false);
   const [home, setHome] = useState<HomeResponse | null>(null);
   const [homeLoading, setHomeLoading] = useState(false);
   const [homeError, setHomeError] = useState<string | null>(null);
@@ -328,6 +344,7 @@ export default function App() {
     controllerRef.current = ctl;
     setLoading(true);
     setError(null);
+    setShowGuide(false);
     setQuery(clean);
     setPan(panVal);
     setCheckMap({});
@@ -497,7 +514,10 @@ export default function App() {
             <span className="text-[12px] text-slate-500">一次输入 · 多路并发对照</span>
           </div>
           <div className="flex items-center gap-2 text-[11px] text-slate-500">
-            <span className="chip">React + Supabase Edge Function</span>
+            <span className="chip hidden sm:inline-block">React + Supabase Edge Function</span>
+            <button onClick={() => setShowGuide((v) => !v)} className={`rounded-md border px-2 py-1 font-medium ${showGuide ? 'border-brand bg-brand text-white' : 'border-slate-200 text-brand hover:border-brand/40'}`}>
+              {showGuide ? '返回检索' : '网盘拉新'}
+            </button>
             <a href="#/?q=DHT" className="text-brand hover:underline">示例</a>
           </div>
         </div>
@@ -508,7 +528,7 @@ export default function App() {
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="输入关键词，同时检索全盘 / 觅盘 / 爱搜 / PanSou / 科普站"
+            placeholder="输入关键词，同时检索全盘 / 觅盘 / 爱搜 / PanSou / 盘枢 / 小云 / 蜂吧"
             className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3.5 py-2.5 text-[15px] text-slate-900 placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-1 focus:ring-brand"
           />
           <button type="submit" className="btn-primary min-w-[100px] sm:min-w-[112px]" disabled={loading || !input.trim()}>
@@ -554,9 +574,9 @@ export default function App() {
         </div>
 
         {/* 网盘类型筛选（后端真实下发到各通道） */}
-        <div className="mt-3 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-2">
-          <span className="shrink-0 text-[12px] font-medium text-slate-600">网盘类型</span>
-          <div className="flex flex-1 items-center gap-1.5 overflow-x-auto whitespace-nowrap pb-0.5">
+        <div className="mt-3 flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-2">
+          <span className="shrink-0 pt-1 text-[12px] font-medium text-slate-600">网盘类型</span>
+          <div className="flex flex-1 flex-wrap items-center gap-1.5 sm:flex-nowrap sm:overflow-x-auto sm:whitespace-nowrap sm:pb-0.5">
             {PAN_TYPES.map((p) => (
               <button
                 key={p.key}
@@ -577,20 +597,23 @@ export default function App() {
         {loading && <div className="mt-3 h-0.5 w-full overflow-hidden rounded bg-slate-100"><div className="h-full w-1/3 animate-pulse bg-brand" /></div>}
         {error && <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700">{error}</div>}
 
-        {!query && (
+        {showGuide && <GuideView onBack={() => setShowGuide(false)} />}
+
+        {!showGuide && !query && (
           <HomeView
             home={home} loading={homeLoading} error={homeError} refresh={() => void loadHome()}
             onPickWord={(word) => { setInput(word); void runSearch(word, selected, pan, 1); }}
             onOpenTrend={handleOpen} onCopyTrend={handleCopy} onFav={toggleFav} busyId={busyId} favKeys={favKeys}
+            onOpenGuide={() => setShowGuide(true)}
           />
         )}
 
-        {data && query && (
+        {!showGuide && data && query && (
           <>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="inline-flex rounded-lg border border-slate-300 p-0.5">
-                  {([['compare', '四路对照'], ['merged', '汇总去重'], ['disk', '网盘分组'], ['favs', `收藏夹 ${favs.length}`]] as [ViewMode, string][]).map(([k, label]) => (
+                  {([['compare', '多路对照'], ['merged', '汇总去重'], ['disk', '网盘分组'], ['favs', `收藏夹 ${favs.length}`]] as [ViewMode, string][]).map(([k, label]) => (
                     <button key={k} onClick={() => setView(k)} className={`rounded-md px-2.5 py-1 text-[12px] font-medium sm:px-3 ${view === k ? 'bg-brand text-white' : 'text-slate-600 hover:bg-slate-50'}`}>
                       {label}
                     </button>
@@ -653,7 +676,7 @@ export default function App() {
                     <div className="mt-1 text-[11px] text-slate-500">
                       {ch.status === 'error'
                         ? <span className="text-red-600">{ch.error}</span>
-                        : <span className="tabular-nums">{ch.note || `${ch.count} 条 / 共 ${ch.total} 条 · ${ch.elapsed_ms}ms`}</span>}
+                        : <span className="tabular-nums">{ch.count} 条 / 共 {ch.total} 条 · {ch.elapsed_ms}ms{ch.note ? ` · ${ch.note}` : ''}</span>}
                     </div>
                   </div>
                 );
@@ -745,7 +768,7 @@ export default function App() {
             )}
 
             <footer className="mt-6 border-t border-slate-200 pt-3 text-[11px] text-slate-400">
-              网盘类型选择会真实下发到各站接口；链接检测由海外出口发起，403 可能是防盗链或需登录而非失效，请以实际打开为准。磁力科普站仅检索站内技术词条。
+              网盘类型优先真实下发到各站接口，不支持该参数的站点按站内标签筛选并注明；链接检测由海外出口发起，403 可能是防盗链或需登录而非失效，请以实际打开为准。磁力科普站仅检索站内技术词条。
             </footer>
           </>
         )}
