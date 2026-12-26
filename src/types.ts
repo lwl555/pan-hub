@@ -1,4 +1,4 @@
-export type SourceKey = 'quanpan' | 'mipan' | 'esoua' | 'pansou' | 'cili';
+export type SourceKey = 'quanpan' | 'mipan' | 'esoua' | 'pansou' | 'pansou2' | 'pansu' | 'yunso' | 'fengba' | 'cili';
 
 export interface RevealParams {
   id: string;
@@ -75,6 +75,7 @@ export interface HomeResponse {
   hot_updated_at: string;
   fetched_at: string;
   indexStats: { total: number; today: number; validRate: string } | null;
+  pansuStats: { shares: number; todayAdded: number; files: number; platforms: { platform: string; share_count: number }[] } | null;
   sources: { mipan: string; esoua: string; quanpan: string };
 }
 
@@ -103,7 +104,11 @@ export const SOURCES: { key: SourceKey; name: string; site: string; desc: string
   { key: 'quanpan', name: '全盘搜索', site: 'https://quanpan.xyz/', desc: '多网盘聚合索引', kind: 'pan' },
   { key: 'mipan', name: '觅盘', site: 'https://www.mipan.so/', desc: '全盘检索 · 按需取链', kind: 'pan' },
   { key: 'esoua', name: '爱搜', site: 'https://www.esoua.com/', desc: '网盘资源详情页', kind: 'pan' },
-  { key: 'pansou', name: 'PanSou', site: 'https://so.252035.xyz/', desc: '公开频道聚合索引', kind: 'pan' },
+  { key: 'pansou', name: 'PanSou', site: 'https://so.252035.xyz/', desc: 'TG 频道 + 插件聚合', kind: 'pan' },
+  { key: 'pansou2', name: 'PanSou 社区', site: 'https://982694.bond/', desc: 'PanSou 社区实例 · 直链', kind: 'pan' },
+  { key: 'pansu', name: '盘枢 PanOS', site: 'https://pansu.cc/', desc: '11 盘索引 · 已核验直链', kind: 'pan' },
+  { key: 'yunso', name: '小云搜索', site: 'https://www.yunso.net/', desc: 'JSON 接口 · 直链含提取码', kind: 'pan' },
+  { key: 'fengba', name: '蜂吧', site: 'https://www.fengba.net/', desc: '文件目录预览 · 真实日期', kind: 'pan' },
   { key: 'cili', name: '磁力科普站', site: 'https://cilisousuov.com.cn/', desc: '站内科普词条检索（无网盘链接）', kind: 'knowledge' },
 ];
 
@@ -112,5 +117,9 @@ export const SOURCE_COLORS: Record<SourceKey, string> = {
   mipan: 'border-slate-300 bg-slate-100 text-slate-700',
   esoua: 'border-sky-200 bg-sky-50 text-sky-700',
   pansou: 'border-indigo-200 bg-indigo-50 text-indigo-700',
+  pansou2: 'border-violet-200 bg-violet-50 text-violet-700',
+  pansu: 'border-teal-200 bg-teal-50 text-teal-700',
+  yunso: 'border-cyan-200 bg-cyan-50 text-cyan-700',
+  fengba: 'border-orange-200 bg-orange-50 text-orange-700',
   cili: 'border-amber-200 bg-amber-50 text-amber-800',
 };
